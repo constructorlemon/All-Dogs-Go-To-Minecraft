@@ -9,7 +9,7 @@ This document describes the systems implemented in the current codebase. It is a
 - `index.html` is the world selector. It creates a new-world or load-world configuration in `sessionStorage` under `adsgtm.world`, then navigates to `game.html`.
 - `game.html` owns the game canvas, loading screen, HUD, hotbar, inventory, and sign editor. `js/main.js` waits for the mod loader, selects the seed, preloads structure placement data, constructs `AllDogs.Game`, applies a save/creative mode, and starts the loop.
 - `testing/__smoke.html` is a standalone autostart harness. It loads the same systems and exposes `window.game` for browser smoke checks.
-- The player camera is positioned at the spawn point as soon as the game is constructed. The world remains paused for player movement until the first canvas click, which enters fullscreen where supported and requests pointer lock. The HUD shows `Click to start` until the first interaction, then clears the prompt.
+- The player camera is positioned at the spawn point as soon as the game is constructed. The world remains paused for player movement until the first canvas click. That click requests pointer lock first and then enters fullscreen where supported: `requestFullscreen()` consumes the click's transient user activation in current Chrome, so reversing the order makes the pointer-lock request fail. The game is marked started only when `pointerlockchange` confirms the lock, and the HUD shows `Click to start` until then.
 
 ### Main loop
 

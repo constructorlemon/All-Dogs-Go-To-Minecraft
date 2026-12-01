@@ -153,11 +153,12 @@ this.started = false;
         if (!self.input.locked) {
           if (self.inventoryOpen || self.signEditor.active) return;
           if (self.pauseMenu && self.pauseMenu.visible) return;
-          self.started = true;
-          self.hud.setBaseHint('');
-          self.hud.setHint('');
-          self.enterFullscreen();
+          // Pointer Lock must be requested before fullscreen. requestFullscreen
+          // consumes the click's transient user activation in current Chrome, so
+          // requesting lock afterwards fails while the game still looks started.
+          // Mark the game started only once pointerlockchange confirms the lock.
           self.input.requestLock();
+          self.enterFullscreen();
           return;
         }
         if (self.inventoryOpen || self.signEditor.active) return;
@@ -176,8 +177,8 @@ this.started = false;
           self.hud.setBaseHint('');
           self.hud.setHint(self.hud.baseHint);
         } else if (!self.inventoryOpen && !self.signEditor.active &&
-          !(self.pauseMenu && self.pauseMenu.visible) && !self.started) {
-          self.hud.setHint('Click to start');
+          !(self.pauseMenu && self.pauseMenu.visible)) {
+          self.hud.setBaseHint('Click to start');
         }
       };
 
