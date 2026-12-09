@@ -1,3 +1,7 @@
+# Local secrets (never commit)
+.env
+.env.local
+
 # SSH keys for this project (never commit)
 .ssh/
 

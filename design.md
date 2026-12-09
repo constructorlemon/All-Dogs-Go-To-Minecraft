@@ -312,4 +312,34 @@ The in-game F3 overlay is useful for runtime performance and streaming diagnosti
 | Saves | `js/world/worldSave.js` |
 | HUD and menus | `js/ui/*`, `css/style.css`, `controls.html` |
 | Mods | `mod_textures.html`, `mod_meshes.html`, `js/mod/*`, `js/mods/*`, `tools/scanmods.js`, `mods/*` |
+| Server-side AI | `api/ai.js`, `tools/AI.js`, `.env.example` |
 | Browser verification | `testing/__smoke.html` |
+
+## 13. Server-side AI endpoint
+
+`api/ai.js` is a Vercel Node function. The browser sends a prompt and receives only the answer text; `OPEN_CODE_KEY`, `KEYGEN_TOKEN`, `KEYGEN_URL`, and any issued OpenAI key never leave the server. `tools/AI.js` uses `OPEN_CODE_KEY` directly when it is set, with no lookup request. When it is empty, it falls back to `POST {KEYGEN_URL}/api/lookup-key`, caches `{ apiKey, expiresAt }` in memory, reuses the key until it expires, and requests a fresh key when OpenAI returns 401/403.
+
+```http
+POST /api/ai
+Content-Type: application/json
+
+{ "prompt": "Why is the zombie angry?" }
+```
+
+```json
+{ "ok": true, "reply": "...", "model": "gpt-4o-mini" }
+```
+
+Errors use `{ "ok": false, "error": "message" }`. The message is safe to display; keygen advice from `error.fix` is written to the server log by `tools/AI.js`. A keygen error is not retried. Only an OpenAI 401/403 on the keygen fallback triggers one refresh-and-retry; a direct `OPEN_CODE_KEY` has nothing to refresh and is reported instead.
+
+Security controls in the function:
+
+- POST only; other methods return 405 (OPTIONS is allowed for preflight).
+- The `Origin` header must match the request host or an entry in `AI_ALLOWED_ORIGINS`.
+- Request bodies are capped at 32 KB, 12 messages, 4000 chars per message, and 8000 chars total.
+- The model and token budget are server-controlled (`AI_MODEL`, `AI_MAX_TOKENS`); client-supplied model values are ignored, so callers cannot pick an expensive model.
+- Per-IP and global in-memory rate limits (`AI_RATE_MAX`, `AI_GLOBAL_RATE_MAX`) slow credit-burning abuse. Serverless instances have independent memory, so also set a spend limit on the OpenAI account.
+- Responses set `Cache-Control: no-store` and never include the OpenAI key or keygen token.
+- Upstream auth failures are reported generically and logged without prompts or secrets.
+
+Deployment: add `OPEN_CODE_KEY` to the Vercel project's environment variables (or set `KEYGEN_URL` and `KEYGEN_TOKEN` for the fallback). The local `.env` is gitignored and is not uploaded. Optional tuning variables are documented in `.env.example`. Because Vercel functions are ephemeral, the in-memory key cache and rate limits are warm-instance optimizations, not a global quota.
