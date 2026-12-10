@@ -9,6 +9,8 @@
   var SEED = AllDogs.constants.SEED || 0;
   var SEED_X = 0;
   var SEED_Z = 0;
+  var _heightCache = new Map();
+  var _treeCache = new Map();
 
   function hashStringSeed(str) {
     var s = String(str);
@@ -38,6 +40,8 @@
     SEED = coerceSeed(value);
     SEED_X = (SEED * 374761393) | 0;
     SEED_Z = (SEED * 668265263) | 0;
+    _heightCache.clear();
+    _treeCache.clear();
   }
 
   function getSeed() {
@@ -83,6 +87,9 @@
   }
 
   function heightAt(x, z) {
+    var key = x + ',' + z;
+    var cached = _heightCache.get(key);
+    if (cached !== undefined) return cached;
     var n = fbm(x * 0.03, z * 0.03, 4);
     var hills = fbm(x * 0.012 + 100, z * 0.012 - 100, 3);
     var mountainNoise = fbm(x * 0.008 - 50, z * 0.008 + 50, 3);
@@ -91,6 +98,7 @@
     var h = Math.round(28 + (n - 0.5) * 18 + (hills - 0.5) * 24 + mountain * 90);
     if (h < 8) h = 8;
     if (h > WORLD_HEIGHT - 10) h = WORLD_HEIGHT - 10;
+    _heightCache.set(key, h);
     return h;
   }
 
@@ -99,10 +107,16 @@
   }
 
   function hasTree(x, z) {
+    var key = x + ',' + z;
+    var cached = _treeCache.get(key);
+    if (cached !== undefined) return cached;
     var h = heightAt(x, z);
-    if (h < 10 || h > 70) return false;
-    if (isSandPatch(x, z)) return false;
-    return hash2(x * 5 + 31, z * 5 + 57) > 0.975;
+    var v = false;
+    if (h >= 10 && h <= 70 && !isSandPatch(x, z)) {
+      v = hash2(x * 5 + 31, z * 5 + 57) > 0.975;
+    }
+    _treeCache.set(key, v);
+    return v;
   }
 
   function trunkHeight(x, z) {
@@ -165,6 +179,7 @@
       }
       return BLOCK.STONE;
     }
+    if (y > h + 8) return BLOCK.AIR; // above any possible tree
     return treeBlockAt(x, y, z);
   }
 

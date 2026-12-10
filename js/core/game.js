@@ -121,7 +121,7 @@ this.started = false;
       this.renderDistance = (AllDogs.constants.RENDER_DISTANCE != null)
         ? AllDogs.constants.RENDER_DISTANCE : 5;
       this.chunksPerFrame = 1;
-      this.chunkBuildBudgetMs = 6;
+      this.chunkBuildBudgetMs = 3;
       this.player.spawn(zone.spawn.x, zone.spawn.y, zone.spawn.z);
       this.world.updateChunks(
         this.player.pos.x, this.player.pos.z,
@@ -1332,12 +1332,16 @@ this.started = false;
       var self = this;
       requestAnimationFrame(function () { self.loop(); });
       var dt = Math.min(this.clock.getDelta(), 0.05);
+      var now = (typeof performance !== 'undefined' && performance.now) ? function(){ return performance.now(); } : function(){ return Date.now(); };
+      var t0 = now();
 
 
       this.zones.update(dt);
       this.handleKeys();
       this.updateFurnaces(dt);
+      var tChunks0 = now();
       this.updateChunks();
+      var tChunks1 = now();
       this.drops.update(dt, this.clock.getElapsedTime());
       if (this.dayNight) this.dayNight.update(dt);
       this.debug.update(this, dt);
@@ -1359,8 +1363,25 @@ this.started = false;
       this.healthBar.update(this.player);
       this.staminaBar.update(this.player);
 
-
+      var tRender0 = now();
       this.renderer.render(this.scene, this.camera);
+      var tRender1 = now();
+      this.perf = this.perf || { frameMs: 0, chunksMs: 0, renderMs: 0, frames: 0 };
+      var p = this.perf;
+      p.frames++;
+      p.frameMs += (tRender1 - t0);
+      p.chunksMs += (tChunks1 - tChunks0);
+      p.renderMs += (tRender1 - tRender0);
+      if (!p.lastFlush) p.lastFlush = tRender1;
+      if (tRender1 - p.lastFlush >= 500) {
+        var n = p.frames || 1;
+        p.avgFrameMs = p.frameMs / n;
+        p.avgChunksMs = p.chunksMs / n;
+        p.avgRenderMs = p.renderMs / n;
+        p.fps = (n * 1000) / (tRender1 - p.lastFlush);
+        p.frameMs = p.chunksMs = p.renderMs = p.frames = 0;
+        p.lastFlush = tRender1;
+      }
     }
 
 

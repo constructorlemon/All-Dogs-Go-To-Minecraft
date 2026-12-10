@@ -38,6 +38,8 @@
       this.addRow('inventory', 'Inventory');
       this.addRow('time', 'Time');
       this.addRow('light', 'Lighting');
+      this.addRow('perf', 'Perf');
+      this.addRow('chunks', 'Chunks/Meshes');
 
       var cmdWrap = document.createElement('div');
       cmdWrap.className = 'debug-command';
@@ -166,6 +168,15 @@
         this.setRow('time', 'n/a');
       }
       this.setRow('light', (game.world && game.world.lightingMode) || 'moody');
+      var p = game.perf || {};
+      if (p.avgFrameMs) {
+        this.setRow('perf', (p.fps || 0).toFixed(1) + ' fps | frame ' + p.avgFrameMs.toFixed(1) + 'ms | chunks ' + (p.avgChunksMs || 0).toFixed(1) + 'ms | render ' + (p.avgRenderMs || 0).toFixed(1) + 'ms');
+      }
+      if (game.world) {
+        var chunkCount = game.world.chunkMeshes ? game.world.chunkMeshes.size : 0;
+        var meshCount = (game.worldMeshes && game.worldMeshes.length) || 0;
+        this.setRow('chunks', chunkCount + ' chunks, ' + meshCount + ' meshes');
+      }
     }
 
     _f(v) {

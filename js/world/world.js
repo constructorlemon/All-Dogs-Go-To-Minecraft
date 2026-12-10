@@ -94,10 +94,85 @@
       this.activeJob = null;
       this.skyTop = new Map();
       this.lightingMode = 'moody';
+      this._meshWorker = null;
+      this._meshWorkerReady = false;
+      this._meshJobs = new Map();
+      this._meshJobSeq = 1;
+      this._initMeshWorker();
+    }
+
+    _initMeshWorker() {
+      if (typeof Worker === 'undefined') return;
+      try {
+        var self = this;
+        var w = new Worker('js/world/chunk.worker.js');
+        w.onmessage = function (e) {
+          var msg = e.data || {};
+          if (msg.type === 'meshResult') self._onMeshWorkerResult(msg);
+          else if (msg.type === 'meshError') self._onMeshWorkerError(msg);
+        };
+        w.onerror = function () {
+          self._meshWorkerReady = false;
+          self._meshWorker = null;
+        };
+        this._meshWorker = w;
+        this._meshWorkerReady = true;
+      } catch (err) {
+        this._meshWorker = null;
+        this._meshWorkerReady = false;
+      }
+    }
+
+    _onMeshWorkerError(msg) {
+      var job = this._meshJobs.get(msg.id);
+      if (!job) return;
+      this._meshJobs.delete(msg.id);
+      // Fallback: mark job so main thread can finish it synchronously.
+      if (this.activeJob && this.activeJob._workerId === msg.id) {
+        this.activeJob.phase = 'mesh';
+        this.activeJob._workerId = null;
+      }
+    }
+
+    _onMeshWorkerResult(msg) {
+      var pending = this._meshJobs.get(msg.id);
+      if (!pending) return;
+      this._meshJobs.delete(msg.id);
+      if (pending.canceled) return;
+      // Build THREE meshes on main thread.
+      var group = pending.group;
+      var meshes = [];
+      var list = msg.meshes || [];
+      for (var i = 0; i < list.length; i++) {
+        var m = list[i];
+        var geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(m.normals, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(m.uvs, 2));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(m.colors, 3));
+        geo.setIndex(new THREE.Uint32BufferAttribute(m.indices, 1));
+        geo.computeBoundingSphere();
+        var key = m.key;
+        var mesh = new THREE.Mesh(geo, AllDogs.textures.getMaterial(key));
+        mesh.userData.blockId = blocks.keyToId(key);
+        mesh.userData.chunkX = pending.cx;
+        mesh.userData.chunkZ = pending.cz;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        if (group) group.add(mesh);
+        meshes.push(mesh);
+      }
+      var target = pending.jobRef || pending;
+      target.meshes = meshes;
+      target.phase = 'done';
     }
 
     clear() {
       this.activeJob = null;
+      if (this._meshJobs) {
+        for (var job of this._meshJobs.values()) job.canceled = true;
+        this._meshJobs.clear();
+      }
       var keys = Array.from(this.chunkMeshes.keys());
       for (var i = 0; i < keys.length; i++) this.disposeChunk(keys[i]);
       this.chunkMeshes.clear();
@@ -393,6 +468,11 @@
       var job = this.activeJob;
       if (!job) return false;
       if (cx !== undefined && (job.cx !== cx || job.cz !== cz)) return false;
+      if (job._workerId && this._meshJobs) {
+        var pending = this._meshJobs.get(job._workerId);
+        if (pending) pending.canceled = true;
+        this._meshJobs.delete(job._workerId);
+      }
       for (var i = 0; i < job.meshes.length; i++) {
         var mesh = job.meshes[i];
         if (mesh.parent) mesh.parent.remove(mesh);
@@ -456,7 +536,7 @@
         this.activeJob = this.beginChunk(candidates[0][1], candidates[0][2], chunkSize, group);
       }
 
-      var budgetCount = maxPerFrame || 4;
+      var budgetCount = maxPerFrame || 1;
       var built = 0;
       while (this.activeJob) {
         this.stepChunk(this.activeJob, start + budget);
@@ -466,9 +546,8 @@
           this.activeJob = null;
           changed = true;
           built++;
-          if (built >= budgetCount || now() - start > budget) break;
-          this.activeJob = this.nextCandidate(ccx, ccz, radius, chunkSize, group);
-          if (!this.activeJob) break;
+          // Spread chunk loads across frames to reduce hitching.
+          break;
         } else if (now() - start > budget) {
           break;
         }
@@ -534,13 +613,21 @@
       var now = function () { return (typeof performance !== 'undefined' ? performance.now() : Date.now()); };
       while (job.phase !== 'done') {
         this.stepChunkPhase(job, deadline);
+        if (job.phase === 'worker') return;
         if (now() > deadline) return;
       }
     }
 
     stepChunkPhase(job, deadline) {
       if (job.phase === 'data') return this.stepDataPhase(job, deadline);
-      if (job.phase === 'mesh') return this.stepMeshPhase(job, deadline);
+      if (job.phase === 'mesh') {
+        if (this._meshWorkerReady && this._meshWorker) {
+          this._dispatchMeshWorker(job);
+          return;
+        }
+        return this.stepMeshPhase(job, deadline);
+      }
+      if (job.phase === 'worker') return; // waiting for worker
       if (job.phase === 'greedy') return this.stepGreedyPhase(job, deadline);
       if (job.phase === 'assemble') return this.stepAssemblePhase(job, deadline);
       job.phase = 'done';
@@ -571,9 +658,17 @@
           var x = cx0 + lx;
           for (var lz = 0; lz < CHUNK_SIZE; lz++) {
             var z = cz0 + lz;
+            var h = AllDogs.worldgen.heightAt(x, z);
             var col = (lx * CHUNK_SIZE + lz) * H;
-            for (var y = 0; y < H; y++) {
+            for (var y = 0; y <= h; y++) {
               data[col + y] = AllDogs.worldgen.blockAt(x, y, z);
+            }
+            // Trees only exist in a small band above the surface.
+            var maxTreeY = h + 8;
+            if (maxTreeY >= H) maxTreeY = H - 1;
+            for (var yt = h + 1; yt <= maxTreeY; yt++) {
+              var tb = AllDogs.worldgen.treeBlockAt(x, yt, z);
+              if (tb !== BLOCK.AIR) data[col + yt] = tb;
             }
           }
           job.col++;
@@ -610,6 +705,41 @@
           FACES[f3].vSize = axisSize(FACES[f3].vIdx, job.chunkSize);
         }
         job.lx = 0;
+      }
+    }
+
+    _dispatchMeshWorker(job) {
+      var id = this._meshJobSeq++;
+      job._workerId = id;
+      job.phase = 'worker';
+      var neighborData = {};
+      var offsets = [[-1,0],[1,0],[0,-1],[0,1]];
+      for (var i=0;i<offsets.length;i++){
+        var ocx = job.cx + offsets[i][0];
+        var ocz = job.cz + offsets[i][1];
+        var nd = this.chunkData.get(ocx+','+ocz);
+        if (nd) neighborData[ocx+','+ocz] = nd.buffer.slice(0);
+      }
+      var dataCopy = job.data.buffer.slice(0);
+      var pending = { id:id, cx:job.cx, cz:job.cz, group:job.group, meshes:[], phase:'worker', canceled:false, jobRef: job };
+      this._meshJobs.set(id, pending);
+      try {
+        this._meshWorker.postMessage({
+          type:'mesh',
+          id:id,
+          cx:job.cx,
+          cz:job.cz,
+          chunkSize: job.chunkSize,
+          worldHeight: WORLD_HEIGHT,
+          lightingMode: this.lightingMode || 'moody',
+          seed: (AllDogs.worldgen && AllDogs.worldgen.getSeed) ? AllDogs.worldgen.getSeed() : 0,
+          data: dataCopy,
+          neighborData: neighborData
+        }, [dataCopy].concat(Object.keys(neighborData).map(function(k){ return neighborData[k]; })));
+      } catch (err) {
+        this._meshJobs.delete(id);
+        job._workerId = null;
+        job.phase = 'mesh';
       }
     }
 
@@ -761,9 +891,13 @@
               for (var xx = u; xx < u + w; xx++) handled[yy * grid2.u + xx] = 1;
             }
 
-            var quads = quadsByKey.get(key);
-            if (!quads) { quads = []; quadsByKey.set(key, quads); }
-            quads.push({ f: f4, u0: u, v0: v, w: w, h: h, plane: planeEntry[0] });
+            var rawKey = job.idToKey[key - 1];
+            var aoSep = rawKey.lastIndexOf('|');
+            var matKey = aoSep >= 0 ? rawKey.slice(0, aoSep) : rawKey;
+            var aoPacked = aoSep >= 0 ? (parseInt(rawKey.slice(aoSep + 1), 10) || 0) : 0xff;
+            var quads = quadsByKey.get(matKey);
+            if (!quads) { quads = []; quadsByKey.set(matKey, quads); }
+            quads.push({ f: f4, u0: u, v0: v, w: w, h: h, plane: planeEntry[0], ao: aoPacked });
             u += w - 1;
           }
           job.greedyV++;
@@ -789,12 +923,8 @@
       var batch = 0;
       var FACE_SHADE = [0.82, 0.82, 1.0, 0.55, 0.86, 0.76]; // +X,-X,+Y,-Y,+Z,-Z
       while (job.assembleI < job.assembleKeys.length) {
-        var keyId = job.assembleKeys[job.assembleI];
-        var rawKey = job.idToKey[keyId - 1];
-        var aoSep = rawKey.lastIndexOf('|');
-        var key = aoSep >= 0 ? rawKey.slice(0, aoSep) : rawKey;
-        var aoPacked = aoSep >= 0 ? (parseInt(rawKey.slice(aoSep + 1), 10) || 0) : 0xff; // default fully lit
-        var quads2 = job.quadsByKey.get(keyId);
+        var key = job.assembleKeys[job.assembleI];
+        var quads2 = job.quadsByKey.get(key);
         var positions = [], normals = [], uvs = [], colors = [], indices = [];
         var verts = 0;
 
@@ -815,10 +945,11 @@
           var exposure = this.skyExposureAt(sx, sy, sz);
           var baseShade = FACE_SHADE[q.f] * (0.25 + 0.75 * exposure);
 
-          var ao0 = (aoPacked >> 0) & 3;
-          var ao1 = (aoPacked >> 2) & 3;
-          var ao2 = (aoPacked >> 4) & 3;
-          var ao3 = (aoPacked >> 6) & 3;
+          var aoPackedQ = (q.ao !== undefined ? q.ao : 0xff);
+          var ao0 = (aoPackedQ >> 0) & 3;
+          var ao1 = (aoPackedQ >> 2) & 3;
+          var ao2 = (aoPackedQ >> 4) & 3;
+          var ao3 = (aoPackedQ >> 6) & 3;
           var aoShade = [
             0.55 + 0.15 * ao0,
             0.55 + 0.15 * ao1,
@@ -866,6 +997,8 @@
         mesh.userData.blockId = blocks.keyToId(key);
         mesh.userData.chunkX = job.cx;
         mesh.userData.chunkZ = job.cz;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
         if (group) group.add(mesh);
         job.meshes.push(mesh);
 
