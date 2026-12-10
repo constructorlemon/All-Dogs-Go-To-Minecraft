@@ -10,10 +10,32 @@
   var SEED_X = 0;
   var SEED_Z = 0;
 
+  function hashStringSeed(str) {
+    var s = String(str);
+    var h = 2166136261 >>> 0; // FNV-1a 32-bit
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h | 0;
+  }
+
+  function coerceSeed(value) {
+    if (value === null || value === undefined || value === '') return (AllDogs.constants.SEED || 0) | 0;
+    if (typeof value === 'number') {
+      return isFinite(value) ? (value | 0) : ((AllDogs.constants.SEED || 0) | 0);
+    }
+    var s = String(value).trim();
+    if (s === '') return (AllDogs.constants.SEED || 0) | 0;
+    if (/^[+-]?\d+$/.test(s)) {
+      var n = Number(s);
+      if (isFinite(n)) return n | 0;
+    }
+    return hashStringSeed(s);
+  }
+
   function setSeed(value) {
-    var n = Number(value);
-    if (!isFinite(n)) n = AllDogs.constants.SEED || 0;
-    SEED = n | 0;
+    SEED = coerceSeed(value);
     SEED_X = (SEED * 374761393) | 0;
     SEED_Z = (SEED * 668265263) | 0;
   }
@@ -62,9 +84,13 @@
 
   function heightAt(x, z) {
     var n = fbm(x * 0.03, z * 0.03, 4);
-    var h = Math.round(4 + (n - 0.5) * 12);
-    if (h < 1) h = 1;
-    if (h > WORLD_HEIGHT - 8) h = WORLD_HEIGHT - 8;
+    var hills = fbm(x * 0.012 + 100, z * 0.012 - 100, 3);
+    var mountainNoise = fbm(x * 0.008 - 50, z * 0.008 + 50, 3);
+    var mountain = Math.max(0, mountainNoise - 0.48);
+    mountain = mountain * mountain * 2.2;
+    var h = Math.round(28 + (n - 0.5) * 18 + (hills - 0.5) * 24 + mountain * 90);
+    if (h < 8) h = 8;
+    if (h > WORLD_HEIGHT - 10) h = WORLD_HEIGHT - 10;
     return h;
   }
 
@@ -73,12 +99,33 @@
   }
 
   function hasTree(x, z) {
-    if (heightAt(x, z) < TREE_MIN_GROUND) return false;
+    var h = heightAt(x, z);
+    if (h < 10 || h > 70) return false;
+    if (isSandPatch(x, z)) return false;
     return hash2(x * 5 + 31, z * 5 + 57) > 0.975;
   }
 
   function trunkHeight(x, z) {
     return 4 + Math.floor(hash2(x * 11 + 17, z * 11 + 29) * 3);
+  }
+
+  function caveNoise(x, y, z) {
+    // Cheap layered 3D-ish noise for simple caves.
+    var n1 = fbm((x + y * 0.18) * 0.055, (z + y * 0.14) * 0.055, 3);
+    var n2 = fbm((x - z * 0.15) * 0.04 + 200, (y * 0.9) * 0.04 - 200, 2);
+    return n1 * 0.7 + n2 * 0.3;
+  }
+
+  function isCave(x, y, z, surfaceH) {
+    if (y < 3) return false;
+    if (y >= surfaceH - 1) return false; // keep the top surface block intact
+    var n = caveNoise(x, y, z);
+    var tunnel = Math.abs(n - 0.53) < 0.075;
+    // More common near-surface openings/entrances.
+    var entrance = Math.abs(n - 0.53) < 0.12 && y > surfaceH - 10;
+    if (!(tunnel || entrance)) return false;
+    if (y > 95) return Math.abs(n - 0.53) < 0.085;
+    return true;
   }
 
   function treeBlockAt(x, y, z) {
@@ -104,8 +151,18 @@
     var h = heightAt(x, z);
     if (y <= h) {
       if (y === 0) return BLOCK.BEDROCK;
-      if (y === h) return isSandPatch(x, z) ? BLOCK.SAND : BLOCK.GRASS;
-      if (y > h - 3) return BLOCK.DIRT;
+      if (isCave(x, y, z, h)) return BLOCK.AIR;
+      if (y === h) {
+        if (isSandPatch(x, z) && h < 40) return BLOCK.SAND;
+        if (h >= 78) return BLOCK.STONE;
+        if (h >= 68 && hash2(x * 7 + 13, z * 7 - 9) > 0.35) return BLOCK.STONE;
+        return BLOCK.GRASS;
+      }
+      if (y > h - 3) {
+        if (h >= 78) return BLOCK.STONE;
+        if (h >= 68 && y > h - 2) return BLOCK.STONE;
+        return BLOCK.DIRT;
+      }
       return BLOCK.STONE;
     }
     return treeBlockAt(x, y, z);
@@ -114,6 +171,8 @@
   AllDogs.worldgen = {
     setSeed: setSeed,
     getSeed: getSeed,
+    coerceSeed: coerceSeed,
+    hashStringSeed: hashStringSeed,
     hash2: hash2,
     fbm: fbm,
     heightAt: heightAt,

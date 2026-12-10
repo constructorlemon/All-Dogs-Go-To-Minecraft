@@ -18,7 +18,7 @@
       <p class="world-hint">Leave the seed blank for a random world.</p>
       <label class="world-field">
         <span>Seed</span>
-        <input id="new-seed" type="text" inputmode="numeric" placeholder="random" />
+        <input id="new-seed" type="text" placeholder="random or name" />
       </label>
       <label class="world-check">
         <input id="new-creative" type="checkbox" />
@@ -76,9 +76,10 @@
       var seed;
       if (raw === '') {
         seed = Math.floor(Math.random() * 2000000000) - 1000000000;
-      } else {
+      } else if (/^[+-]?\d+$/.test(raw)) {
         seed = parseInt(raw, 10);
-        if (!isFinite(seed)) { fail('Seed must be a whole number.'); return; }
+      } else {
+        seed = raw; // string seed name; converted to a stable integer at boot
       }
       fail('');
       start({ mode: 'new', seed: seed, creative: newCreative.checked });

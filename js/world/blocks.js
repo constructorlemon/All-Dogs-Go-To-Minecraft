@@ -20,7 +20,7 @@
   var BLOCK_DEFS = {
     [BLOCK.GRASS]:   { name: 'Grass',     texture: 'grass',   breakable: true,  placeable: false, needsTool: null, drop: 'dirt' },
     [BLOCK.DIRT]:    { name: 'Dirt',      texture: 'dirt',    breakable: true,  placeable: true,  needsTool: null, drop: 'dirt' },
-    [BLOCK.STONE]:   { name: 'Stone',     texture: 'stone',   breakable: true,  placeable: true,  needsTool: 'pickaxe', drop: 'stone' },
+    [BLOCK.STONE]:   { name: 'Stone',     texture: 'stone',   breakable: true,  placeable: true,  needsTool: null, drop: 'stone' },
     [BLOCK.LOG]:     { name: 'Wood Log',  texture: 'log',     breakable: true,  placeable: true,  needsTool: null, drop: 'log', axis: 'y' },
     [BLOCK.PLANKS]:  { name: 'Planks',    texture: 'planks',  breakable: true,  placeable: true,  needsTool: null, drop: 'planks' },
     [BLOCK.LEAVES]:  { name: 'Leaves',    texture: 'leaves',  breakable: true,  placeable: true,  needsTool: null, drop: 'leaves' },

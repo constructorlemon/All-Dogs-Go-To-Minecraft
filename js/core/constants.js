@@ -4,7 +4,7 @@
 
   AllDogs.constants = Object.freeze({
     WORLD_SIZE: 64,
-    WORLD_HEIGHT: 64,
+    WORLD_HEIGHT: 128,
     CHUNK_SIZE: 16,
     RENDER_DISTANCE: 5,
     SEED: 1337,

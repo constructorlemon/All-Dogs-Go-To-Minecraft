@@ -21,15 +21,18 @@
     }
 
     var parsed = null;
-    var seed;
+    var rawSeed;
     if (config.mode === 'load') {
       parsed = AllDogs.worldSave.parse(config.text || '');
-      seed = parsed.seed;
-      if (seed === null || seed === undefined || isNaN(seed)) seed = AllDogs.constants.SEED;
+      rawSeed = parsed.seed;
     } else {
-      seed = config.seed !== undefined && config.seed !== null
+      rawSeed = config.seed !== undefined && config.seed !== null
         ? config.seed : AllDogs.constants.SEED;
     }
+    var coerce = (AllDogs.worldgen && AllDogs.worldgen.coerceSeed)
+      ? AllDogs.worldgen.coerceSeed
+      : function (v) { var n = Number(v); return isFinite(n) ? (n | 0) : 0; };
+    var seed = coerce(rawSeed);
 
     if (AllDogs.worldgen && AllDogs.worldgen.setSeed) AllDogs.worldgen.setSeed(seed);
     if (AllDogs.structures && AllDogs.structures.resetCache) AllDogs.structures.resetCache();

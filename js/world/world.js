@@ -92,6 +92,8 @@
       this.chunkMeshes = new Map();
       this.colliders = [];
       this.activeJob = null;
+      this.skyTop = new Map();
+      this.lightingMode = 'moody';
     }
 
     clear() {
@@ -103,6 +105,7 @@
       this.overrides.clear();
       this.editsByChunk.clear();
       this.colliders.length = 0;
+      this.skyTop.clear();
     }
 
     addCollider(entity) {
@@ -197,6 +200,7 @@
         if (!eMap) { eMap = new Map(); this.editsByChunk.set(ckey, eMap); }
         eMap.set(gkey, id);
       }
+      this.skyTop.delete(x + ',' + z);
       var data = this.chunkData.get(ckey);
       if (data) {
         var lx = x - cx * CHUNK_SIZE;
@@ -240,6 +244,89 @@
       var def = BLOCK_DEFS[id];
       if (!def) return true;
       return !AllDogs.textures.occludesTexture(def.texture);
+    }
+
+    skyTopY(x, z) {
+      var key = x + ',' + z;
+      var cached = this.skyTop.get(key);
+      if (cached !== undefined) return cached;
+      var top = -1;
+      for (var y = WORLD_HEIGHT - 1; y >= 0; y--) {
+        var id = this.get(x, y, z);
+        if (id === BLOCK.AIR) continue;
+        var def = BLOCK_DEFS[id];
+        // Non-occluding blocks (like leaves) let sky light pass through.
+        if (def && !AllDogs.textures.occludesTexture(def.texture)) continue;
+        top = y;
+        break;
+      }
+      this.skyTop.set(key, top);
+      return top;
+    }
+
+    skyExposureAt(x, y, z) {
+      if (y < 0) return 0.06;
+      if (y >= WORLD_HEIGHT) return 1;
+      var top = this.skyTopY(x, z);
+      var mode = this.lightingMode || 'moody';
+      if (y > top) {
+        return mode === 'flat' ? 0.95 : 1.0;
+      }
+      // Simple depth-based falloff for underground/covered spaces.
+      var depth = top - y;
+      if (mode === 'bright') {
+        if (depth <= 2) return 0.55;
+        if (depth <= 5) return 0.38;
+        return 0.28;
+      }
+      if (mode === 'flat') {
+        return 0.85;
+      }
+      // moody (default)
+      if (depth <= 1) return 0.32;
+      if (depth <= 3) return 0.16;
+      if (depth <= 6) return 0.08;
+      return 0.04;
+    }
+
+    occludesAO(x, y, z) {
+      var id = this.get(x, y, z);
+      if (id === BLOCK.AIR) return false;
+      var def = BLOCK_DEFS[id];
+      if (!def) return true;
+      return AllDogs.textures.occludesTexture(def.texture);
+    }
+
+    aoForFace(x, y, z, f) {
+      // 4-corner AO packed into 8 bits (2 bits per corner, order matches FACES[f].corners).
+      var face = FACES[f];
+      var n = face.d;
+      var uIdx = face.uIdx;
+      var vIdx = face.vIdx;
+      var out = 0;
+      for (var c = 0; c < 4; c++) {
+        var cv = face.corners[c];
+        var su = cv[0] === 0 ? -1 : 1;
+        var sv = cv[1] === 0 ? -1 : 1;
+        var ax = x + n[0], ay = y + n[1], az = z + n[2];
+
+        var ux = ax, uy = ay, uz = az;
+        if (uIdx === 0) ux += su; else if (uIdx === 1) uy += su; else uz += su;
+
+        var vx = ax, vy = ay, vz = az;
+        if (vIdx === 0) vx += sv; else if (vIdx === 1) vy += sv; else vz += sv;
+
+        var cx2 = ux + (vx - ax);
+        var cy2 = uy + (vy - ay);
+        var cz2 = uz + (vz - az);
+
+        var s1 = this.occludesAO(ux, uy, uz) ? 1 : 0;
+        var s2 = this.occludesAO(vx, vy, vz) ? 1 : 0;
+        var sc = this.occludesAO(cx2, cy2, cz2) ? 1 : 0;
+        var ao = (s1 && s2) ? 0 : (3 - (s1 + s2 + sc));
+        out |= (ao & 3) << (c * 2);
+      }
+      return out;
     }
 
     buildChunkMeshes(chunkSize, group) {
@@ -302,6 +389,19 @@
       if (!this.editsByChunk.has(ckey)) this.chunkData.delete(ckey);
     }
 
+    cancelActiveJob(cx, cz) {
+      var job = this.activeJob;
+      if (!job) return false;
+      if (cx !== undefined && (job.cx !== cx || job.cz !== cz)) return false;
+      for (var i = 0; i < job.meshes.length; i++) {
+        var mesh = job.meshes[i];
+        if (mesh.parent) mesh.parent.remove(mesh);
+        if (mesh.geometry) mesh.geometry.dispose();
+      }
+      this.activeJob = null;
+      return true;
+    }
+
     collectMeshes() {
       var out = [];
       for (var entry of this.chunkMeshes.values()) {
@@ -311,6 +411,7 @@
     }
 
     rebuildChunk(cx, cz, chunkSize, group) {
+      this.cancelActiveJob(cx, cz);
       this.disposeChunk(cx + ',' + cz);
       this.buildChunk(cx, cz, chunkSize, group);
     }
@@ -470,35 +571,14 @@
           var x = cx0 + lx;
           for (var lz = 0; lz < CHUNK_SIZE; lz++) {
             var z = cz0 + lz;
-            var h = AllDogs.worldgen.heightAt(x, z);
-            var sand = AllDogs.worldgen.isSandPatch(x, z);
             var col = (lx * CHUNK_SIZE + lz) * H;
-            for (var y = 0; y <= h; y++) {
-              var b = BLOCK.STONE;
-              if (y === 0) b = BLOCK.BEDROCK;
-              else if (y === h) b = sand ? BLOCK.SAND : BLOCK.GRASS;
-              else if (y > h - 3) b = BLOCK.DIRT;
-              data[col + y] = b;
+            for (var y = 0; y < H; y++) {
+              data[col + y] = AllDogs.worldgen.blockAt(x, y, z);
             }
           }
           job.col++;
-          if (++batch >= 2 && nowT() > deadline) return;
-          if (batch >= 16) return;
-        }
-        job.sub = 'trees';
-        job.gx = job.treeGx;
-        job.gz = job.treeGz;
-      }
-
-      if (job.sub === 'trees') {
-        var tbatch = 0;
-        var nowTr = function () { return (typeof performance !== 'undefined' ? performance.now() : Date.now()); };
-        while (job.gx < job.treeEndX) {
-          if (AllDogs.worldgen.hasTree(job.gx, job.gz)) this.writeTree(data, cx0, cz0, job.gx, job.gz);
-          job.gz++;
-          if (job.gz >= job.treeEndZ) { job.gz = job.treeGz; job.gx++; }
-          if (nowTr() > deadline) return;
-          if (++tbatch >= 400) return;
+          if (++batch >= 1 && nowT() > deadline) return;
+          if (batch >= 4) return;
         }
         job.sub = 'stamp';
       }
@@ -606,7 +686,8 @@
                 grid = makeGrid(face.uSize, face.vSize);
                 grids.set(plane, grid);
               }
-              grid.data[gridV * grid.u + gridU] = this.keyId(job, faceKey(tex, f3, def.axis || 'y', def.yaw));
+              var ao = this.aoForFace(x, y, z, f3);
+              grid.data[gridV * grid.u + gridU] = this.keyId(job, faceKey(tex, f3, def.axis || 'y', def.yaw) + '|' + ao);
             }
           }
         }
@@ -706,11 +787,15 @@
       var cz0 = job.cz0;
       var group = job.group;
       var batch = 0;
+      var FACE_SHADE = [0.82, 0.82, 1.0, 0.55, 0.86, 0.76]; // +X,-X,+Y,-Y,+Z,-Z
       while (job.assembleI < job.assembleKeys.length) {
         var keyId = job.assembleKeys[job.assembleI];
-        var key = job.idToKey[keyId - 1];
+        var rawKey = job.idToKey[keyId - 1];
+        var aoSep = rawKey.lastIndexOf('|');
+        var key = aoSep >= 0 ? rawKey.slice(0, aoSep) : rawKey;
+        var aoPacked = aoSep >= 0 ? (parseInt(rawKey.slice(aoSep + 1), 10) || 0) : 0xff; // default fully lit
         var quads2 = job.quadsByKey.get(keyId);
-        var positions = [], normals = [], uvs = [], indices = [];
+        var positions = [], normals = [], uvs = [], colors = [], indices = [];
         var verts = 0;
 
         for (var qi = 0; qi < quads2.length; qi++) {
@@ -718,6 +803,29 @@
           var qFace = FACES[q.f];
           var uMin = qFace.uIdx === 1 ? q.u0 : (qFace.uIdx === 0 ? cx0 : cz0) + q.u0;
           var vMin = qFace.vIdx === 1 ? q.v0 : (qFace.vIdx === 0 ? cx0 : cz0) + q.v0;
+
+          // Sample sky exposure from the air cell this face points into.
+          var axis = qFace.planeIdx;
+          var airAxis = q.plane + (qFace.d[axis] > 0 ? 0 : -1);
+          var sx = 0, sy = 0, sz = 0;
+          if (axis === 0) { sx = airAxis; sy = (qFace.uIdx === 1 ? Math.floor(uMin + q.w * 0.5) : Math.floor(vMin + q.h * 0.5)); sz = (qFace.uIdx === 2 ? Math.floor(uMin + q.w * 0.5) : Math.floor(vMin + q.h * 0.5)); }
+          else if (axis === 1) { sy = airAxis; sx = (qFace.uIdx === 0 ? Math.floor(uMin + q.w * 0.5) : Math.floor(vMin + q.h * 0.5)); sz = (qFace.uIdx === 2 ? Math.floor(uMin + q.w * 0.5) : Math.floor(vMin + q.h * 0.5)); }
+          else { sz = airAxis; sx = (qFace.uIdx === 0 ? Math.floor(uMin + q.w * 0.5) : Math.floor(vMin + q.h * 0.5)); sy = (qFace.uIdx === 1 ? Math.floor(uMin + q.w * 0.5) : Math.floor(vMin + q.h * 0.5)); }
+
+          var exposure = this.skyExposureAt(sx, sy, sz);
+          var baseShade = FACE_SHADE[q.f] * (0.25 + 0.75 * exposure);
+
+          var ao0 = (aoPacked >> 0) & 3;
+          var ao1 = (aoPacked >> 2) & 3;
+          var ao2 = (aoPacked >> 4) & 3;
+          var ao3 = (aoPacked >> 6) & 3;
+          var aoShade = [
+            0.55 + 0.15 * ao0,
+            0.55 + 0.15 * ao1,
+            0.55 + 0.15 * ao2,
+            0.55 + 0.15 * ao3
+          ];
+
           for (var c = 0; c < 4; c++) {
             var cv = qFace.corners[c];
             var px = 0, py = 0, pz = 0;
@@ -733,8 +841,16 @@
             positions.push(px, py, pz);
             normals.push(qFace.d[0], qFace.d[1], qFace.d[2]);
             uvs.push(cv[0] * q.w, cv[1] * q.h);
+            var shade = baseShade * aoShade[c];
+            colors.push(shade, shade, shade);
           }
-          indices.push(verts, verts + 1, verts + 2, verts, verts + 2, verts + 3);
+
+          // Flip quad diagonal for anisotropic AO to reduce interpolation artifacts.
+          if (ao0 + ao2 > ao1 + ao3) {
+            indices.push(verts, verts + 1, verts + 3, verts + 1, verts + 2, verts + 3);
+          } else {
+            indices.push(verts, verts + 1, verts + 2, verts, verts + 2, verts + 3);
+          }
           verts += 4;
         }
 
@@ -742,6 +858,7 @@
         geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         geo.setIndex(new THREE.Uint32BufferAttribute(indices, 1));
         geo.computeBoundingSphere();
 

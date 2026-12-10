@@ -94,6 +94,7 @@ var _fwd = new THREE.Vector3();
       this.jumpBoost = 0;
       this.charging = false;
       this.sprintJumpGraceFrames = 0;
+      this.spectator = false;
     }
 
     height() {
@@ -133,6 +134,7 @@ var _fwd = new THREE.Vector3();
       this.jumpBoost = 0;
       this.charging = false;
       this.sprintJumpGraceFrames = 0;
+      this.spectator = false;
       this.syncCamera(true, 0);
     }
 
@@ -148,6 +150,50 @@ var _fwd = new THREE.Vector3();
       this.camera.position.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
     }
 
+    setSpectator(on) {
+      this.spectator = !!on;
+      if (this.spectator) {
+        this.vel.set(0, 0, 0);
+        this.onGround = false;
+        this.dashRemain = 0;
+        this.charging = false;
+        this.jumpCharge = 0;
+        this.jumpBoost = 0;
+      }
+    }
+
+    updateSpectator(dt, input) {
+      var sin = Math.sin(this.yaw);
+      var cos = Math.cos(this.yaw);
+      _fwd.set(-sin, 0, -cos);
+      _right.set(cos, 0, -sin);
+      _moveDirection.set(0, 0, 0);
+
+      if (input.isDown('KeyW')) _moveDirection.add(_fwd);
+      if (input.isDown('KeyS')) _moveDirection.sub(_fwd);
+      if (input.isDown('KeyD')) _moveDirection.add(_right);
+      if (input.isDown('KeyA')) _moveDirection.sub(_right);
+
+      var vertical = 0;
+      if (input.isDown('Space')) vertical += 1;
+      if (input.isDown('ShiftLeft') || input.isDown('ShiftRight') || input.isDown('ControlLeft') || input.isDown('ControlRight')) vertical -= 1;
+
+      var speed = SPRINT_SPEED * 2.2;
+      if (input.isDown('AltLeft') || input.isDown('AltRight')) speed *= 2.5;
+
+      if (_moveDirection.lengthSq() > 0) _moveDirection.normalize();
+      this.pos.x += _moveDirection.x * speed * dt;
+      this.pos.z += _moveDirection.z * speed * dt;
+      this.pos.y += vertical * speed * dt;
+
+      this.vel.set(0, 0, 0);
+      this.onGround = false;
+      this.stance = 'spectator';
+      this.state = 'stand';
+      this.eyeHeight = PLAYER_EYE;
+      this.syncCamera(false, dt);
+    }
+
     update(dt, input, world) {
       var look = input.takeLook(MOUSE_SENSITIVITY);
       if (!isFinite(this.yaw)) this.yaw = Math.PI;
@@ -159,6 +205,11 @@ var _fwd = new THREE.Vector3();
       }
       this.pitch -= look.y;
       this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitch));
+
+      if (this.spectator) {
+        this.updateSpectator(dt, input);
+        return;
+      }
 
       this.updatePosture(input, world);
 

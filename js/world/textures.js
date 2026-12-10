@@ -229,7 +229,7 @@
   }
 
   function materialFromMap(map) {
-    var mat = new THREE.MeshLambertMaterial({ map: map });
+    var mat = new THREE.MeshLambertMaterial({ map: map, vertexColors: true });
     if (hasAlpha(map.image)) {
       mat.transparent = true;
       mat.alphaTest = 0.5;
@@ -256,7 +256,7 @@
       } else {
         var factory = FACE_FACTORIES[key] || TEXTURE_FACTORIES[key];
         var map = canvasTexture(factory ? factory() : fallbackCanvas());
-        mat = new THREE.MeshLambertMaterial({ map: map });
+        mat = new THREE.MeshLambertMaterial({ map: map, vertexColors: true });
         if (key === 'leaves') {
           mat.transparent = true;
           mat.alphaTest = 0.5;

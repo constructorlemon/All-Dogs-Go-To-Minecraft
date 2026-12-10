@@ -49,20 +49,14 @@ this.started = false;
       this.scene.background = new THREE.Color(0x8fc7ff);
       this.scene.fog = new THREE.Fog(0x8fc7ff, 60, 150);
 
-
       this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 250);
-
 
       this.renderer = new THREE.WebGLRenderer({ antialias: true });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       container.appendChild(this.renderer.domElement);
 
-
-      var hemi = new THREE.HemisphereLight(0xffffff, 0x8a7f6a, 0.9);
-      var sun = new THREE.DirectionalLight(0xfff2dc, 1.1);
-      sun.position.set(60, 130, 40);
-      this.scene.add(hemi, sun);
+      this.dayNight = new AllDogs.DayNight(this.scene, this.camera);
 
 
       this.world = new AllDogs.World();
@@ -81,6 +75,7 @@ this.started = false;
       this.debug = new AllDogs.DebugHud();
       this.pauseMenu = new AllDogs.PauseMenu(this);
       var self = this;
+      this.debug.onCommand = function (cmd) { return self.handleDebugCommand(cmd); };
       this.signEditor.onClose = function () { self.closeSignEditor(); };
       this.signEditor.onCommit = function (entity, lines) { self.recordSignEdit(entity, lines); };
       this.panel.onMove = function (fromIdx, fromZone, toIdx, toZone, count) {
@@ -251,6 +246,60 @@ this.started = false;
       }
       this.hud.flash('World saved');
       return true;
+    }
+
+    setLightingMode(mode) {
+      var allowed = { moody: true, bright: true, flat: true };
+      if (!allowed[mode]) return false;
+      this.world.lightingMode = mode;
+      this.world.cancelActiveJob();
+      var keys = Array.from(this.world.chunkMeshes.keys());
+      for (var i = 0; i < keys.length; i++) {
+        var parts = keys[i].split(',');
+        this.world.rebuildChunk(Number(parts[0]), Number(parts[1]), this.chunkSize, this.worldGroup);
+      }
+      this.worldMeshes = this.world.collectMeshes();
+      this.hud.flash('Lighting: ' + mode);
+      return true;
+    }
+
+    handleDebugCommand(cmd) {
+      var parts = String(cmd || '').trim().split(/\s+/);
+      if (!parts.length || !parts[0]) return 'Empty command.';
+      var name = parts[0].toLowerCase();
+      if (name === '/time') {
+        if (parts.length < 2) return 'Usage: /time <0-2400>';
+        var value = Number(parts[1]);
+        if (!isFinite(value) || value < 0 || value > 2400) return 'Time must be a number from 0 to 2400.';
+        if (this.dayNight) {
+          this.dayNight.setTime(value);
+          this.hud.flash('Time set to ' + Math.floor(this.dayNight.time));
+          return 'Time set to ' + this.dayNight.timeString();
+        }
+        return 'Day/night system not available.';
+      }
+      if (name === '/light') {
+        if (parts.length < 2) return 'Usage: /light <moody|bright|flat>';
+        var mode = String(parts[1]).toLowerCase();
+        if (!this.setLightingMode(mode)) return 'Lighting mode must be moody, bright, or flat.';
+        return 'Lighting set to ' + mode + '.';
+      }
+      if (name === '/spectator') {
+        if (this.player && this.player.setSpectator) this.player.setSpectator(true);
+        this.hud.flash('Spectator mode enabled');
+        return 'Spectator mode enabled (noclip/fly).';
+      }
+      if (name === '/survival') {
+        if (this.player && this.player.setSpectator) this.player.setSpectator(false);
+        // Nudge up if the player re-enters survival inside terrain.
+        var p = this.player;
+        var tries = 0;
+        while (p && p.overlaps(this.world) && tries < 256) { p.pos.y += 1; tries++; }
+        if (p) p.syncCamera(true, 0);
+        this.hud.flash('Survival mode enabled');
+        return 'Survival mode enabled.';
+      }
+      return 'Unknown command: ' + parts[0];
     }
 
 
@@ -1290,6 +1339,7 @@ this.started = false;
       this.updateFurnaces(dt);
       this.updateChunks();
       this.drops.update(dt, this.clock.getElapsedTime());
+      if (this.dayNight) this.dayNight.update(dt);
       this.debug.update(this, dt);
 
 

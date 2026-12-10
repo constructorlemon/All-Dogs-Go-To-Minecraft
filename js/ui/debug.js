@@ -7,12 +7,16 @@
   class DebugHud {
     constructor() {
       this.visible = false;
+      this.onCommand = null;
 
       this.el = document.createElement('div');
       this.el.id = 'debug';
       this.el.className = 'debug hidden';
       var self = this;
-      this.el.addEventListener('click', function () { self.hide(); });
+      this.el.addEventListener('click', function (e) {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
+        // Don't hide when clicking command area; keep debug usable.
+      });
 
       this.list = document.createElement('div');
       this.el.appendChild(this.list);
@@ -32,6 +36,44 @@
       this.addRow('drops', 'Drops');
       this.addRow('entities', 'Entities');
       this.addRow('inventory', 'Inventory');
+      this.addRow('time', 'Time');
+      this.addRow('light', 'Lighting');
+
+      var cmdWrap = document.createElement('div');
+      cmdWrap.className = 'debug-command';
+      var cmdLabel = document.createElement('div');
+      cmdLabel.className = 'debug-command-label';
+      cmdLabel.textContent = 'Command';
+      this.cmdInput = document.createElement('input');
+      this.cmdInput.className = 'debug-command-input';
+      this.cmdInput.type = 'text';
+      this.cmdInput.placeholder = '/time 0-2400';
+      this.cmdInput.autocomplete = 'off';
+      this.cmdInput.spellcheck = false;
+      this.cmdLog = document.createElement('div');
+      this.cmdLog.className = 'debug-command-log';
+      this.cmdLog.textContent = 'Try: /time 600, /light moody, /spectator, /survival';
+      cmdWrap.appendChild(cmdLabel);
+      cmdWrap.appendChild(this.cmdInput);
+      cmdWrap.appendChild(this.cmdLog);
+      this.el.appendChild(cmdWrap);
+
+      this.cmdInput.addEventListener('keydown', function (e) {
+        e.stopPropagation();
+        if (e.code === 'Enter') {
+          e.preventDefault();
+          var cmd = self.cmdInput.value.trim();
+          if (!cmd) return;
+          var msg = self.runCommand(cmd);
+          self.cmdLog.textContent = msg;
+          self.cmdInput.value = '';
+        } else if (e.code === 'Escape') {
+          e.preventDefault();
+          self.cmdInput.blur();
+        }
+      });
+      this.cmdInput.addEventListener('keyup', function (e) { e.stopPropagation(); });
+      this.cmdInput.addEventListener('keypress', function (e) { e.stopPropagation(); });
     }
 
     addRow(id, label) {
@@ -68,8 +110,14 @@
       return this.visible;
     }
 
+    runCommand(cmd) {
+      if (this.onCommand) return this.onCommand(cmd);
+      return 'No command handler.';
+    }
+
     update(game, dt) {
       if (!this.visible) return;
+      this.game = game;
 
       var fps = Math.round(1 / Math.max(dt, 1e-4));
       this.setRow('fps', fps + '  (' + (dt * 1000).toFixed(1) + ' ms)');
@@ -111,6 +159,13 @@
       this.setRow('inventory', entries.length + ' item types, ' + sum + ' total');
 
       this.setRow('entities', game.entityManager.entities.length);
+
+      if (game.dayNight) {
+        this.setRow('time', game.dayNight.timeString());
+      } else {
+        this.setRow('time', 'n/a');
+      }
+      this.setRow('light', (game.world && game.world.lightingMode) || 'moody');
     }
 
     _f(v) {

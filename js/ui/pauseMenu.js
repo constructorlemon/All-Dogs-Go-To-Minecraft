@@ -22,6 +22,7 @@
       var self = this;
       this.addButton(panel, 'Resume', function () { self.close(); });
       this.addButton(panel, 'Save World', function () { self.game.saveWorld(); });
+      this.lightBtn = this.addButton(panel, 'Lighting: Moody', function () { self.cycleLighting(); });
       this.addButton(panel, 'Instructions', function () {
         window.location.href = 'controls.html';
       });
@@ -50,6 +51,7 @@
         handler();
       });
       parent.appendChild(btn);
+      return btn;
     }
 
     rebuildMeshActions() {
@@ -102,11 +104,30 @@
       this.game.hud.flash('Spawned ' + entry.name + '.');
     }
 
+    lightingLabel() {
+      var mode = (this.game.world && this.game.world.lightingMode) || 'moody';
+      var names = { moody: 'Moody', bright: 'Bright', flat: 'Flat' };
+      return 'Lighting: ' + (names[mode] || mode);
+    }
+
+    updateLightingLabel() {
+      if (this.lightBtn) this.lightBtn.textContent = this.lightingLabel();
+    }
+
+    cycleLighting() {
+      var mode = (this.game.world && this.game.world.lightingMode) || 'moody';
+      var next = mode === 'moody' ? 'bright' : mode === 'bright' ? 'flat' : 'moody';
+      if (this.game.setLightingMode) this.game.setLightingMode(next);
+      this.updateLightingLabel();
+      this.status.textContent = 'Lighting set to ' + next + '.';
+    }
+
     open() {
       if (this.visible) return;
       this.visible = true;
       this.status.textContent = '';
       this.rebuildMeshActions();
+      this.updateLightingLabel();
       this.el.classList.remove('hidden');
       this.game.hud.hideOverlay();
       this.game.input.releaseLock();
